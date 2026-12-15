@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "elfscope"
+version = "0.1.0"
+description = "Zero-dependency ELF binary triage and security analyzer for Reverse Engineering & Pwn."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+authors = [
+  { name = "Tamm", email = "gmozzff@users.noreply.github.com" }
+]
+keywords = ["elf", "reverse-engineering", "pwn", "ctf", "binary-analysis", "checksec", "security"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Information Technology",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.9",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Security",
+]
+
+[project.scripts]
+elfscope = "elfscope.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/gmozzff/elfscope"
+Repository = "https://github.com/gmozzff/elfscope"
+Issues = "https://github.com/gmozzff/elfscope/issues"
+
+[tool.setuptools.packages.find]
+where = ["src"]
