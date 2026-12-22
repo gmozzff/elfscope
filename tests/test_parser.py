@@ -137,6 +137,15 @@ class TestELFParser(unittest.TestCase):
         self.assertEqual(info.program_headers, [])
         self.assertEqual(info.sections, [])
 
+    def test_truncated_header_prefixes_fail_without_struct_errors(self) -> None:
+        raw = _make_minimal_elf64()
+        for size in range(len(raw)):
+            with self.subTest(size=size):
+                try:
+                    parse_elf_bytes(raw[:size], "truncated.elf")
+                except ELFParseError:
+                    pass
+
     def test_parse_missing_file_and_directory(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             with self.assertRaises(ELFParseError):

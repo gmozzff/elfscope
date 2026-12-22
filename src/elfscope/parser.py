@@ -5,7 +5,7 @@ from __future__ import annotations
 import struct
 from pathlib import Path
 
-from .models import ELFInfo, ProgramHeader, SectionInfo
+from .models import ELFInfo, ProgramHeader, RelocationInfo, SectionInfo
 
 ELF_MAGIC = b"\x7fELF"
 
@@ -55,6 +55,8 @@ SHT_SYMTAB = 2
 SHT_STRTAB = 3
 SHT_DYNAMIC = 6
 SHT_DYNSYM = 11
+SHT_RELA = 4
+SHT_REL = 9
 
 # Dynamic table tags
 DT_NULL = 0
@@ -187,6 +189,7 @@ def parse_elf_bytes(data: bytes, path_label: str = "<memory>") -> ELFInfo:
             runpath = _read_c_string(dynstr_bytes, val) or None
 
     symbols, has_symtab = _parse_symbols(data, bits, endian_prefix, raw_sections)
+    relocations = _parse_relocations(data, bits, endian_prefix, raw_sections, e_machine)
 
     return ELFInfo(
         path=path_label,
@@ -206,6 +209,7 @@ def parse_elf_bytes(data: bytes, path_label: str = "<memory>") -> ELFInfo:
         runpath=runpath,
         symbols=symbols,
         has_symtab=has_symtab,
+        relocations=relocations,
     )
 
 
@@ -373,6 +377,167 @@ def _parse_dynamic(
         entries.append((d_tag, d_val))
 
     return entries, dynstr_bytes
+
+
+X86_64_RELOCATION_TYPES: dict[int, str] = {
+    0: "R_X86_64_NONE",
+    1: "R_X86_64_64",
+    2: "R_X86_64_PC32",
+    3: "R_X86_64_GOT32",
+    4: "R_X86_64_PLT32",
+    5: "R_X86_64_COPY",
+    6: "R_X86_64_GLOB_DAT",
+    7: "R_X86_64_JUMP_SLOT",
+    8: "R_X86_64_RELATIVE",
+    9: "R_X86_64_GOTPCREL",
+    10: "R_X86_64_32",
+    11: "R_X86_64_32S",
+    12: "R_X86_64_16",
+    13: "R_X86_64_PC16",
+    14: "R_X86_64_8",
+    15: "R_X86_64_PC8",
+    16: "R_X86_64_DTPMOD64",
+    17: "R_X86_64_DTPOFF64",
+    18: "R_X86_64_TPOFF64",
+    19: "R_X86_64_TLSGD",
+    20: "R_X86_64_TLSLD",
+    21: "R_X86_64_DTPOFF32",
+    22: "R_X86_64_GOTTPOFF",
+    23: "R_X86_64_TPOFF32",
+    24: "R_X86_64_PC64",
+    25: "R_X86_64_GOTOFF64",
+    26: "R_X86_64_GOTPC32",
+    27: "R_X86_64_GOT64",
+    28: "R_X86_64_GOTPCREL64",
+    29: "R_X86_64_GOTPC64",
+    30: "R_X86_64_GOTPLT64",
+    31: "R_X86_64_PLTOFF64",
+    32: "R_X86_64_SIZE32",
+    33: "R_X86_64_SIZE64",
+    34: "R_X86_64_GOTPC32_TLSDESC",
+    35: "R_X86_64_TLSDESC_CALL",
+    36: "R_X86_64_TLSDESC",
+    37: "R_X86_64_IRELATIVE",
+    38: "R_X86_64_RELATIVE64",
+    41: "R_X86_64_GOTPCRELX",
+    42: "R_X86_64_REX_GOTPCRELX",
+}
+
+
+def _symbol_records(
+    data: bytes,
+    bits: int,
+    endian: str,
+    sections: list[SectionInfo],
+    section_index: int,
+) -> list[tuple[str, int, int]]:
+    if not (0 <= section_index < len(sections)):
+        return []
+    symbol_section = sections[section_index]
+    if symbol_section.sh_type not in (SHT_SYMTAB, SHT_DYNSYM):
+        return []
+    if not (0 <= symbol_section.sh_link < len(sections)):
+        return []
+
+    strings_section = sections[symbol_section.sh_link]
+    string_data = _safe_slice(data, strings_section.sh_offset, strings_section.sh_size)
+    symbol_data = _safe_slice(data, symbol_section.sh_offset, symbol_section.sh_size)
+    minimum_size = 24 if bits == 64 else 16
+    entry_size = symbol_section.sh_entsize if symbol_section.sh_entsize >= minimum_size else minimum_size
+    records: list[tuple[str, int, int]] = []
+
+    for offset in range(0, len(symbol_data) - minimum_size + 1, entry_size):
+        if bits == 64:
+            name_offset, _info, _other, section_index, value, _size = struct.unpack_from(
+                f"{endian}IBBHQQ", symbol_data, offset
+            )
+        else:
+            name_offset, value, _size, _info, _other, section_index = struct.unpack_from(
+                f"{endian}IIIBBH", symbol_data, offset
+            )
+        records.append((_read_c_string(string_data, name_offset), value, section_index))
+    return records
+
+
+def _parse_relocations(
+    data: bytes,
+    bits: int,
+    endian: str,
+    sections: list[SectionInfo],
+    machine: int,
+) -> list[RelocationInfo]:
+    relocations: list[RelocationInfo] = []
+    plt_sections = [section for section in sections if section.name in (".plt.sec", ".plt")]
+    plt_section = next((section for section in plt_sections if section.name == ".plt.sec"), None)
+    if plt_section is None:
+        plt_section = next((section for section in plt_sections if section.name == ".plt"), None)
+    plt_entry_size = plt_section.sh_entsize if plt_section and plt_section.sh_entsize >= 8 else 16
+    plt_ordinal = 0
+
+    for relocation_section in sections:
+        if relocation_section.sh_type not in (SHT_RELA, SHT_REL):
+            continue
+        if not (0 <= relocation_section.sh_link < len(sections)):
+            continue
+
+        symbol_records = _symbol_records(data, bits, endian, sections, relocation_section.sh_link)
+        if relocation_section.sh_type == SHT_RELA:
+            entry_format = f"{endian}QQq" if bits == 64 else f"{endian}IIi"
+            minimum_size = 24 if bits == 64 else 12
+        else:
+            entry_format = f"{endian}QQ" if bits == 64 else f"{endian}II"
+            minimum_size = 16 if bits == 64 else 8
+        entry_size = relocation_section.sh_entsize if relocation_section.sh_entsize >= minimum_size else minimum_size
+        raw = _safe_slice(data, relocation_section.sh_offset, relocation_section.sh_size)
+        is_plt_section = ".plt" in relocation_section.name
+
+        for position in range(0, len(raw) - minimum_size + 1, entry_size):
+            values = struct.unpack_from(entry_format, raw, position)
+            relocation_offset, relocation_info = values[:2]
+            addend = values[2] if relocation_section.sh_type == SHT_RELA else None
+            if bits == 64:
+                symbol_index = relocation_info >> 32
+                relocation_type = relocation_info & 0xFFFFFFFF
+            else:
+                symbol_index = relocation_info >> 8
+                relocation_type = relocation_info & 0xFF
+
+            if 0 <= symbol_index < len(symbol_records):
+                symbol_name, symbol_value, symbol_section_index = symbol_records[symbol_index]
+            else:
+                symbol_name, symbol_value, symbol_section_index = "", 0, 0
+
+            if machine == 62:
+                type_name = X86_64_RELOCATION_TYPES.get(
+                    relocation_type, f"R_X86_64_{relocation_type}"
+                )
+            else:
+                type_name = f"R_MACHINE_{machine}_{relocation_type}"
+
+            got_address = relocation_offset if relocation_type in (6, 7) and machine == 62 else None
+            plt_address = None
+            if relocation_type == 7 and is_plt_section and plt_section is not None:
+                reserved_entries = 0 if plt_section.name == ".plt.sec" else 1
+                plt_address = plt_section.sh_addr + (plt_ordinal + reserved_entries) * plt_entry_size
+                plt_ordinal += 1
+
+            relocations.append(
+                RelocationInfo(
+                    offset=relocation_offset,
+                    symbol=symbol_name,
+                    relocation_type=relocation_type,
+                    type_name=type_name,
+                    section=relocation_section.name,
+                    is_plt=is_plt_section,
+                    is_unresolved=bool(symbol_name and symbol_value == 0 and symbol_section_index == 0),
+                    got_address=got_address,
+                    plt_address=plt_address,
+                    addend=addend,
+                )
+            )
+
+    return relocations
+
 
 
 def _parse_symbols(

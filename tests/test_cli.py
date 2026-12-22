@@ -41,10 +41,22 @@ class TestCLI(unittest.TestCase):
             self.assertIn("## ELF Triage Report:", content)
             self.assertIn("### Security Mitigations", content)
 
+            stdout_line = io.StringIO()
+            with redirect_stdout(stdout_line):
+                rc_line = main([str(bin_path), "--oneline"])
+            self.assertEqual(rc_line, 0)
+            self.assertIn("RELRO=", stdout_line.getvalue())
+            self.assertIn("PIE=", stdout_line.getvalue())
+
     def test_cli_mutually_exclusive_and_bad_regex(self) -> None:
         stderr = io.StringIO()
         with redirect_stderr(stderr):
             rc = main(["dummy", "--json", "--markdown"])
+        self.assertEqual(rc, 2)
+
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            rc = main(["dummy", "--json", "--oneline"])
         self.assertEqual(rc, 2)
 
         stderr = io.StringIO()

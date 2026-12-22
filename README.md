@@ -27,7 +27,10 @@ It parses **ELF32** and **ELF64** binaries (both little-endian and big-endian) d
 - **Dangerous Symbol Scanner:** Flags high-interest Pwn/RE functions across Memory Corruption (`gets`, `strcpy`, `sprintf`), Format String (`printf`, `vprintf`), Command Execution (`system`, `popen`, `execve`), Memory Protection (`mprotect`, `mmap`), and optional Heap (`malloc`/`free`) categories.
 - **Shannon Entropy Analysis:** Calculates file-level and per-section entropy (`0.00–8.00`) and flags high-entropy sections (`>= 7.00`) that may indicate packing or encryption.
 - **Regex String Extraction:** Extracts printable ASCII strings with exact file offsets and regex filtering (e.g., `/bin/sh`, `flag\{.*\}`).
-- **Multiple Output Formats:** Clean terminal output (with ANSI colors), structured `--json` for automation, and `--markdown` ready to paste into CTF writeups.
+- **ELF Relocations:** Reports x86-64 relocation types, undefined imports, GOT slots, and conventional `.plt` / `.plt.sec` entry estimates.
+- **Crypto Constant Triage:** Searches `.data` and `.rodata` for AES S-box, SHA-256 IV, CRC32 table, RC4 permutation, and ChaCha20 constant signatures. A match is a triage lead, not proof of algorithm use.
+- **String Extraction:** Extracts printable ASCII and optional UTF-16LE strings with exact file offsets and regex filtering.
+- **Multiple Output Formats:** Clean terminal output, structured `--json`, `--markdown`, and compact checksec-style `--oneline` reports.
 
 ## 3. Demo
 
@@ -63,11 +66,14 @@ CLI (cli.py)
   ├── parser.py       -> Raw ELF32/ELF64 header, segment, section, dynamic & symbol parsing
   ├── entropy.py      -> File & section Shannon entropy annotation
   ├── mitigations.py  -> RELRO, Canary, NX, PIE, FORTIFY, RPATH/RUNPATH evaluation
-  ├── scanner.py      -> Dangerous symbol triage & regex-filtered ASCII string extraction
-  └── formatter.py    -> Terminal, JSON, and Markdown report rendering
+  ├── scanner.py      -> Dangerous symbols and ASCII/UTF-16LE extraction
+  ├── signatures.py   -> Exact crypto table/constant signatures in data sections
+  └── formatter.py    -> Terminal, JSON, Markdown, and one-line output
 ```
 
 All modules communicate through immutable typed dataclasses defined in `models.py`, keeping parsing, analysis, and output cleanly separated.
+
+Relocation output marks undefined dynamic symbols as imports requiring loader resolution. Conventional PLT addresses are estimates from relocation order and `.plt` / `.plt.sec` entry size; verify unusual linker layouts against disassembly. Crypto signatures are triage indicators, not proof that an algorithm is implemented or used.
 
 ## 5. Installation
 
@@ -98,6 +104,9 @@ elfscope [OPTIONS] <file1> [file2 ...]
 | `--no-color` | Disable ANSI colors in terminal output |
 | `--all-symbols` | Include `INFO`-level heap symbols (`malloc`, `calloc`, `realloc`, `free`) |
 | `--strings` | Extract printable ASCII strings with file offsets |
+| `--utf16le` | Also extract UTF-16LE strings; implies `--strings` |
+| `--crypto` | Scan `.data` and `.rodata` for known crypto constants |
+| `--oneline` | Print compact checksec-style mitigation summaries |
 | `--min-str-len N` | Minimum string length (default: `5`) |
 | `--string-filter REGEX` | Case-insensitive regex filter for extracted strings |
 | `--string-limit N` | Maximum number of strings to return (default: `100`) |
@@ -118,10 +127,16 @@ Batch-scan multiple binaries to JSON and inspect mitigations with `jq`:
 elfscope ./chall1 ./chall2 --json | jq '.[].mitigations'
 ```
 
-Search for potential flag or shell strings:
+Scan printable ASCII and UTF-16LE strings, then check data sections for exact signatures:
 
 ```bash
-elfscope ./chall --strings --string-filter "(flag\{|/bin/sh)"
+elfscope ./chall --strings --utf16le --crypto --json
+```
+
+Print a compact mitigation summary:
+
+```bash
+elfscope ./chall --oneline
 ```
 
 ## 8. Configuration
@@ -136,14 +151,32 @@ Run the full unit and integration test suite:
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
 
-When `gcc` is present on the host, `tests/test_analysis.py` compiles real hardened and unhardened ELF64 test binaries on the fly to verify mitigation and symbol detection end-to-end.
+When `gcc` is present on the host, `tests/test_analysis.py` compiles hardened and unhardened ELF64 binaries and checks real PLT/GOT relocations end-to-end. The parser suite also exercises every truncated prefix of a valid ELF header.
+
+Run the reproducible local benchmark against an ELF binary:
+
+```bash
+PYTHONPATH=src python3 benchmarks/benchmark.py /bin/ls --iterations 25
+```
+
+The benchmark prints median analysis time and analyses per second; timings vary by host.
 
 ## 10. Roadmap
 
-- [ ] Add `R_X86_64_*` relocation & GOT/PLT entry inspection.
-- [ ] Add basic crypto constant detection (AES S-box, SHA-256 IVs, RC4 patterns).
-- [ ] Add UTF-16LE string extraction support.
-- [ ] Add optional `checksec`-compatible one-line summary mode.
+- [ ] Add bounded support for ELF extended section/program header numbering.
+- [ ] Add architecture-specific relocation decoders for AArch64 and RISC-V.
+- [ ] Add optional JSON schema versioning and stable API guarantees.
+
+## Release
+
+`pyproject.toml` tracks the next package version. After tests pass, publish the GitHub Release from a semantic version tag:
+
+```bash
+git tag -a v0.2.0 -m "Release v0.2.0"
+git push origin v0.2.0
+```
+
+The tag workflow runs tests and creates release notes from merged changes.
 
 ## 11. Contributing
 

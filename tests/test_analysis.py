@@ -65,6 +65,14 @@ class TestEntropyAndStrings(unittest.TestCase):
         self.assertEqual(filtered[0].value, "flag{elfscope_test}")
         self.assertEqual(filtered[0].offset, 2)
 
+    def test_extract_utf16le_strings(self) -> None:
+        blob = "firmware".encode("utf-16le")
+        strings = extract_strings(blob, min_length=8, include_utf16le=True)
+        self.assertEqual(len(strings), 1)
+        self.assertEqual(strings[0].value, "firmware")
+        self.assertEqual(strings[0].encoding, "UTF-16LE")
+        self.assertEqual(strings[0].offset, 0)
+
     def test_extract_strings_invalid_params(self) -> None:
         with self.assertRaises(ValueError):
             extract_strings(b"hello", min_length=0)
@@ -118,7 +126,7 @@ class TestCompiledELFIntegration(unittest.TestCase):
                 capture_output=True,
             )
 
-            vuln_report = analyze_file(vuln_bin, include_strings=True, string_pattern=r"/bin/sh")
+            vuln_report = analyze_file(vuln_bin, include_strings=True, include_utf16le=True, include_crypto=True, string_pattern=r"/bin/sh")
             self.assertEqual(vuln_report.mitigations.relro, "None")
             self.assertFalse(vuln_report.mitigations.canary)
             self.assertFalse(vuln_report.mitigations.nx)
@@ -132,6 +140,14 @@ class TestCompiledELFIntegration(unittest.TestCase):
             self.assertIn("system", found_symbols)
             self.assertIn("printf", found_symbols)
             self.assertTrue(any("/bin/sh" in s.value for s in vuln_report.strings))
+
+            printf_jump = next(
+                relocation for relocation in vuln_report.elf.relocations
+                if relocation.symbol == "printf" and relocation.type_name == "R_X86_64_JUMP_SLOT"
+            )
+            self.assertTrue(printf_jump.is_unresolved)
+            self.assertIsNotNone(printf_jump.got_address)
+            self.assertIsNotNone(printf_jump.plt_address)
 
             hard_report = analyze_file(hard_bin)
             self.assertEqual(hard_report.mitigations.relro, "Full")
