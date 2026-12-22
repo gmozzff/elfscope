@@ -49,6 +49,7 @@ class ELFInfo:
     runpath: str | None = None
     symbols: list[str] = field(default_factory=list)
     has_symtab: bool = False
+    relocations: list[RelocationInfo] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -75,6 +76,29 @@ class SecurityFinding:
 class ExtractedString:
     offset: int
     value: str
+    encoding: str = "ASCII"
+
+
+@dataclass(frozen=True)
+class RelocationInfo:
+    offset: int
+    symbol: str
+    relocation_type: int
+    type_name: str
+    section: str
+    is_plt: bool
+    is_unresolved: bool
+    got_address: int | None = None
+    plt_address: int | None = None
+    addend: int | None = None
+
+
+@dataclass(frozen=True)
+class CryptoSignature:
+    name: str
+    section: str
+    file_offset: int
+    size: int
 
 
 @dataclass(frozen=True)
@@ -84,6 +108,7 @@ class AnalysisReport:
     file_entropy: float
     findings: list[SecurityFinding] = field(default_factory=list)
     strings: list[ExtractedString] = field(default_factory=list)
+    crypto_signatures: list[CryptoSignature] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize the report to a JSON-friendly dictionary."""
@@ -101,6 +126,30 @@ class AnalysisReport:
                 "file_entropy": round(self.file_entropy, 4),
             },
             "mitigations": asdict(self.mitigations),
+            "relocations": [
+                {
+                    "offset": hex(rel.offset),
+                    "symbol": rel.symbol,
+                    "type": rel.type_name,
+                    "type_id": rel.relocation_type,
+                    "section": rel.section,
+                    "is_plt": rel.is_plt,
+                    "is_unresolved": rel.is_unresolved,
+                    "got_address": hex(rel.got_address) if rel.got_address is not None else None,
+                    "plt_address": hex(rel.plt_address) if rel.plt_address is not None else None,
+                    "addend": rel.addend,
+                }
+                for rel in self.elf.relocations
+            ],
+            "crypto_signatures": [
+                {
+                    "name": signature.name,
+                    "section": signature.section,
+                    "file_offset": hex(signature.file_offset),
+                    "size": signature.size,
+                }
+                for signature in self.crypto_signatures
+            ],
             "sections": [
                 {
                     "name": s.name,
@@ -115,7 +164,7 @@ class AnalysisReport:
             ],
             "findings": [asdict(f) for f in self.findings],
             "strings": [
-                {"offset": hex(st.offset), "value": st.value}
+                {"offset": hex(st.offset), "encoding": st.encoding, "value": st.value}
                 for st in self.strings
             ],
         }

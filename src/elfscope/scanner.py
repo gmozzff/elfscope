@@ -73,6 +73,7 @@ def extract_strings(
     min_length: int = 5,
     pattern: str | None = None,
     limit: int = 100,
+    include_utf16le: bool = False,
 ) -> list[ExtractedString]:
     """Extract printable ASCII strings with file offsets, optionally filtered by regex."""
     if min_length < 1:
@@ -88,7 +89,20 @@ def extract_strings(
         text = match.group().decode("ascii", errors="ignore")
         if filter_re and not filter_re.search(text):
             continue
-        results.append(ExtractedString(offset=match.start(), value=text))
+        results.append(ExtractedString(offset=match.start(), value=text, encoding="ASCII"))
         if len(results) >= limit:
             break
-    return results
+
+    if include_utf16le:
+        utf16_re = re.compile(rb"(?:[\x20-\x7e]\x00){" + str(min_length).encode("ascii") + rb",}")
+        utf16_results: list[ExtractedString] = []
+        for match in utf16_re.finditer(data):
+            text = match.group().decode("utf-16le", errors="ignore")
+            if filter_re and not filter_re.search(text):
+                continue
+            utf16_results.append(ExtractedString(offset=match.start(), value=text, encoding="UTF-16LE"))
+            if len(utf16_results) >= limit:
+                break
+        results.extend(utf16_results)
+        results.sort(key=lambda item: (item.offset, item.encoding))
+    return results[:limit]

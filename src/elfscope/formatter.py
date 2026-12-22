@@ -69,6 +69,29 @@ def format_terminal(report: AnalysisReport, use_color: bool = True) -> str:
             )
 
     lines.append("")
+
+    relocations = [relocation for relocation in report.elf.relocations if relocation.is_plt or relocation.got_address is not None]
+    if relocations:
+        lines.append("")
+        lines.append(_c(f"[PLT/GOT Relocations ({len(relocations)})]", BOLD, use_color))
+        for relocation in relocations:
+            got = hex(relocation.got_address) if relocation.got_address is not None else "-"
+            plt = hex(relocation.plt_address) if relocation.plt_address is not None else "-"
+            unresolved = " unresolved-import" if relocation.is_unresolved else ""
+            lines.append(
+                f"  {relocation.type_name:<24} {relocation.symbol or '<none>':<24} "
+                f"GOT={got:<14} PLT={plt:<14}{unresolved}"
+            )
+
+    if report.crypto_signatures:
+        lines.append("")
+        lines.append(_c(f"[Crypto Constants ({len(report.crypto_signatures)})]", BOLD, use_color))
+        for signature in report.crypto_signatures:
+            lines.append(
+                f"  {signature.name:<24} {signature.section:<18} "
+                f"offset={hex(signature.file_offset)} size={signature.size}"
+            )
+
     lines.append(_c(f"[Dangerous / Notable Symbols ({len(report.findings)})]", BOLD, use_color))
     if not report.findings:
         lines.append(_c("  None detected in symbol tables.", DIM, use_color))
@@ -83,7 +106,7 @@ def format_terminal(report: AnalysisReport, use_color: bool = True) -> str:
         lines.append("")
         lines.append(_c(f"[Extracted Strings ({len(report.strings)})]", BOLD, use_color))
         for st in report.strings:
-            lines.append(f"  {hex(st.offset):>10} : {st.value}")
+            lines.append(f"  {hex(st.offset):>10} [{st.encoding}] : {st.value}")
 
     return "\n".join(lines)
 
@@ -117,6 +140,43 @@ def format_markdown(report: AnalysisReport) -> str:
         f"| **Stripped** | {'Yes' if mit.stripped else 'No'} |",
     ]
 
+
+    relocations = [relocation for relocation in report.elf.relocations if relocation.is_plt or relocation.got_address is not None]
+    if relocations:
+        lines.extend(
+            [
+                "",
+                "### PLT/GOT Relocations",
+                "",
+                "| Type | Symbol | Relocation/GOT address | PLT address | State |",
+                "| :--- | :--- | :--- | :--- | :--- |",
+            ]
+        )
+        for relocation in relocations:
+            state = "Undefined import" if relocation.is_unresolved else "Defined or non-symbol"
+            got = hex(relocation.got_address) if relocation.got_address is not None else "—"
+            plt = hex(relocation.plt_address) if relocation.plt_address is not None else "—"
+            lines.append(
+                f"| {relocation.type_name} | {relocation.symbol or '<none>'} | "
+                f"{got} | {plt} | {state} |"
+            )
+
+    if report.crypto_signatures:
+        lines.extend(
+            [
+                "",
+                "### Crypto Constant Signatures",
+                "",
+                "| Signature | Section | File offset | Size |",
+                "| :--- | :--- | :--- | ---: |",
+            ]
+        )
+        for signature in report.crypto_signatures:
+            lines.append(
+                f"| {signature.name} | {signature.section} | "
+                f"{hex(signature.file_offset)} | {signature.size} |"
+            )
+
     if report.findings:
         lines.extend(
             [
@@ -133,7 +193,7 @@ def format_markdown(report: AnalysisReport) -> str:
     if report.strings:
         lines.extend(["", "### Extracted Strings", "", "```text"])
         for st in report.strings:
-            lines.append(f"{hex(st.offset)}: {st.value}")
+            lines.append(f"{hex(st.offset)} [{st.encoding}]: {st.value}")
         lines.append("```")
 
     return "\n".join(lines)

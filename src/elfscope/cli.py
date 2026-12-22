@@ -15,6 +15,7 @@ from .mitigations import check_mitigations
 from .models import AnalysisReport, ELFInfo
 from .parser import ELFParseError, parse_elf_bytes
 from .scanner import extract_strings, scan_dangerous_symbols
+from .signatures import scan_crypto_constants
 
 
 def analyze_file(
@@ -25,6 +26,8 @@ def analyze_file(
     min_str_len: int = 5,
     string_pattern: str | None = None,
     string_limit: int = 100,
+    include_utf16le: bool = False,
+    include_crypto: bool = False,
 ) -> AnalysisReport:
     """Run the full ELF analysis pipeline on a single file."""
     file_path = Path(path)
@@ -58,16 +61,24 @@ def analyze_file(
         runpath=elf_raw.runpath,
         symbols=elf_raw.symbols,
         has_symtab=elf_raw.has_symtab,
+        relocations=elf_raw.relocations,
     )
 
     mitigations = check_mitigations(elf)
     file_ent = shannon_entropy(data)
     findings = scan_dangerous_symbols(elf, include_info=include_info)
     strings = (
-        extract_strings(data, min_length=min_str_len, pattern=string_pattern, limit=string_limit)
-        if include_strings
+        extract_strings(
+            data,
+            min_length=min_str_len,
+            pattern=string_pattern,
+            limit=string_limit,
+            include_utf16le=include_utf16le,
+        )
+        if include_strings or include_utf16le
         else []
     )
+    crypto_signatures = scan_crypto_constants(data, elf.sections) if include_crypto else []
 
     return AnalysisReport(
         elf=elf,
@@ -75,6 +86,20 @@ def analyze_file(
         file_entropy=file_ent,
         findings=findings,
         strings=strings,
+        crypto_signatures=crypto_signatures,
+    )
+
+
+def format_oneline(report: AnalysisReport) -> str:
+    """Render a compact checksec-style line with stable, script-friendly fields."""
+    mitigation = report.mitigations
+    canary = "Yes" if mitigation.canary else "No"
+    nx = "Enabled" if mitigation.nx else "Disabled"
+    fortify = "Yes" if mitigation.fortify else "No"
+    return (
+        f"{report.elf.path}: ELF{report.elf.bits} {report.elf.machine} "
+        f"RELRO={mitigation.relro} Canary={canary} NX={nx} "
+        f"PIE={mitigation.pie} FORTIFY={fortify}"
     )
 
 
@@ -89,6 +114,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-color", action="store_true", help="Disable ANSI colors in terminal output.")
     parser.add_argument("--all-symbols", action="store_true", help="Include INFO-level heap symbols (malloc/free).")
     parser.add_argument("--strings", action="store_true", help="Extract printable ASCII strings with offsets.")
+    parser.add_argument("--utf16le", action="store_true", help="Also extract UTF-16LE strings (implies --strings).")
+    parser.add_argument("--crypto", action="store_true", help="Scan .rodata/.data for known crypto constants.")
+    parser.add_argument("--oneline", action="store_true", help="Print a compact checksec-style summary.")
     parser.add_argument("--min-str-len", type=int, default=5, help="Minimum string length (default: 5).")
     parser.add_argument("--string-filter", type=str, default=None, help="Regex filter for extracted strings.")
     parser.add_argument("--string-limit", type=int, default=100, help="Maximum strings to display (default: 100).")
@@ -101,8 +129,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    if args.json and args.markdown:
-        print("Error: --json and --markdown cannot be used together.", file=sys.stderr)
+    if sum((args.json, args.markdown, args.oneline)) > 1:
+        print("Error: --json, --markdown, and --oneline are mutually exclusive.", file=sys.stderr)
         return 2
 
     if args.string_filter:
@@ -124,6 +152,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 min_str_len=args.min_str_len,
                 string_pattern=args.string_filter,
                 string_limit=args.string_limit,
+                include_utf16le=args.utf16le,
+                include_crypto=args.crypto,
             )
             reports.append(report)
         except (ELFParseError, ValueError) as exc:
@@ -137,6 +167,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         rendered = format_json(reports)
     elif args.markdown:
         rendered = "\n\n---\n\n".join(format_markdown(r) for r in reports)
+    elif args.oneline:
+        rendered = "\n".join(format_oneline(report) for report in reports)
     else:
         use_color = (not args.no_color) and (args.output is None) and sys.stdout.isatty()
         rendered = "\n\n".join(format_terminal(r, use_color=use_color) for r in reports)
