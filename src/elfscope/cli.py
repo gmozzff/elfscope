@@ -62,6 +62,8 @@ def analyze_file(
         symbols=elf_raw.symbols,
         has_symtab=elf_raw.has_symtab,
         relocations=elf_raw.relocations,
+        build_id=elf_raw.build_id,
+        compiler=elf_raw.compiler,
     )
 
     mitigations = check_mitigations(elf)
