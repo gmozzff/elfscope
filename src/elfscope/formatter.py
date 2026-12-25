@@ -35,6 +35,10 @@ def format_terminal(report: AnalysisReport, use_color: bool = True) -> str:
     )
     if elf.interpreter:
         lines.append(f"  Interpreter : {elf.interpreter}")
+    if elf.build_id:
+        lines.append(f"  Build ID    : {elf.build_id}")
+    if elf.compiler:
+        lines.append(f"  Compiler    : {elf.compiler}")
     if elf.needed_libs:
         lines.append(f"  Linked Libs : {', '.join(elf.needed_libs)}")
 
@@ -127,6 +131,8 @@ def format_markdown(report: AnalysisReport) -> str:
         f"| **File Size** | {elf.file_size:,} bytes |",
         f"| **File Entropy** | {report.file_entropy:.2f} / 8.00 |",
         f"| **Interpreter** | `{elf.interpreter or 'None'}` |",
+        f"| **Build ID** | `{elf.build_id or 'None'}` |",
+        f"| **Compiler** | `{elf.compiler or 'Unknown'}` |",
         "",
         "### Security Mitigations",
         "",

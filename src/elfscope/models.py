@@ -50,6 +50,8 @@ class ELFInfo:
     symbols: list[str] = field(default_factory=list)
     has_symtab: bool = False
     relocations: list[RelocationInfo] = field(default_factory=list)
+    build_id: str | None = None
+    compiler: str | None = None
 
 
 @dataclass(frozen=True)
@@ -122,6 +124,8 @@ class AnalysisReport:
                 "machine": self.elf.machine,
                 "entry_point": hex(self.elf.entry_point),
                 "interpreter": self.elf.interpreter,
+                "build_id": self.elf.build_id,
+                "compiler": self.elf.compiler,
                 "needed_libs": self.elf.needed_libs,
                 "file_entropy": round(self.file_entropy, 4),
             },

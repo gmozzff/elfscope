@@ -190,6 +190,8 @@ def parse_elf_bytes(data: bytes, path_label: str = "<memory>") -> ELFInfo:
 
     symbols, has_symtab = _parse_symbols(data, bits, endian_prefix, raw_sections)
     relocations = _parse_relocations(data, bits, endian_prefix, raw_sections, e_machine)
+    build_id = _extract_build_id(data, endian_prefix, program_headers, raw_sections)
+    compiler = _extract_compiler(data, raw_sections)
 
     return ELFInfo(
         path=path_label,
@@ -210,6 +212,8 @@ def parse_elf_bytes(data: bytes, path_label: str = "<memory>") -> ELFInfo:
         symbols=symbols,
         has_symtab=has_symtab,
         relocations=relocations,
+        build_id=build_id,
+        compiler=compiler,
     )
 
 
@@ -575,3 +579,59 @@ def _parse_symbols(
                 symbols.append(name)
 
     return symbols, has_symtab
+
+
+_PT_NOTE = 4
+_SHT_NOTE = 7
+_NT_GNU_BUILD_ID = 3
+
+
+def _align4(val: int) -> int:
+    return (val + 3) & ~3
+
+
+def _scan_note_blob(blob: bytes, endian: str) -> str | None:
+    pos = 0
+    while pos + 12 <= len(blob):
+        namesz, descsz, n_type = struct.unpack_from(f"{endian}III", blob, pos)
+        pos += 12
+        name_end = pos + _align4(namesz)
+        desc_start = name_end
+        desc_end = desc_start + _align4(descsz)
+        if name_end > len(blob) or desc_start + descsz > len(blob):
+            break
+        name = blob[pos : pos + namesz].rstrip(b"\x00")
+        if name == b"GNU" and n_type == _NT_GNU_BUILD_ID and descsz > 0:
+            return blob[desc_start : desc_start + descsz].hex()
+        if desc_end <= pos:
+            break
+        pos = desc_end
+    return None
+
+
+def _extract_build_id(
+    data: bytes,
+    endian: str,
+    program_headers: list[ProgramHeader],
+    sections: list[SectionInfo],
+) -> str | None:
+    for sec in sections:
+        if sec.sh_type == _SHT_NOTE and sec.sh_size > 0:
+            hit = _scan_note_blob(_safe_slice(data, sec.sh_offset, sec.sh_size), endian)
+            if hit:
+                return hit
+    for ph in program_headers:
+        if ph.p_type == _PT_NOTE and ph.p_filesz > 0:
+            hit = _scan_note_blob(_safe_slice(data, ph.p_offset, ph.p_filesz), endian)
+            if hit:
+                return hit
+    return None
+
+
+def _extract_compiler(data: bytes, sections: list[SectionInfo]) -> str | None:
+    for sec in sections:
+        if sec.name == ".comment" and sec.sh_size > 0:
+            raw = _safe_slice(data, sec.sh_offset, sec.sh_size)
+            parts = [p.decode("utf-8", errors="replace").strip() for p in raw.split(b"\x00") if p.strip()]
+            return "; ".join(dict.fromkeys(parts)) if parts else None
+    return None

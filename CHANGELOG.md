@@ -2,6 +2,13 @@
 
 All notable changes to **elfscope** are documented in this file.
 
+## [0.3.0] - 2026-12-25
+
+### Added
+- GNU Build-ID extraction from `SHT_NOTE` and `PT_NOTE` (`NT_GNU_BUILD_ID = 3`) with bounds-hardened note parsing (`parser.py`, `models.py`).
+- Compiler fingerprinting from `.comment` section entries surfaced in terminal, Markdown, and JSON reports (`parser.py`, `formatter.py`).
+- Unit and `gcc`-compiled ELF integration tests (`tests/test_notes.py`).
+
 ## [0.2.0] - Unreleased
 
 ### Added
